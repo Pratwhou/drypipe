@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self';" />
+  <title>DryPipe — Static Permission Receipt for Scripts &amp; Commands</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>drypipe</span>
+        <span class="pill">OFFLINE · NO UPLOADS</span>
+      </div>
+      <div class="topbar-actions">
+        <a href="https://github.com/Pratwhou/drypipe" target="_blank" rel="noreferrer">GitHub ↗</a>
+        <button type="button" id="theme-toggle" class="btn-ghost" aria-label="Toggle color scheme">Theme</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell main-grid">
+    <section class="intro">
+      <h1>Inspect before you pipe to shell.</h1>
+      <p>
+        Paste any <code>curl | bash</code> installer, PowerShell <code>irm | iex</code> one-liner,
+        <code>package.json</code>, or <code>docker run</code> command. DryPipe builds a static
+        <strong>Permission Receipt</strong>, decodes Base64/UTF-16LE/hex payloads, and catches
+        invisible Unicode tricks — 100% locally in your browser with <code>connect-src 'none'</code>.
+      </p>
+    </section>
+
+    <section class="panel input-panel" aria-labelledby="input-heading">
+      <div class="panel-head">
+        <h2 id="input-heading">Script or command input</h2>
+        <div class="presets" id="presets" role="group" aria-label="Sample inputs"></div>
+      </div>
+      <div class="input-meta">
+        <label for="file-name">Label</label>
+        <input id="file-name" type="text" value="setup.sh" spellcheck="false" />
+        <label class="file-btn" for="file-upload">Load local file</label>
+        <input id="file-upload" class="visually-hidden" type="file" accept=".sh,.bash,.ps1,.json,.txt,.py,.js" />
+      </div>
+      <label for="script-input" class="visually-hidden">Paste script, package.json, or command to inspect</label>
+      <textarea id="script-input" rows="10" spellcheck="false" placeholder="Paste curl | bash, irm | iex, package.json, or docker run..."></textarea>
+    </section>
+
+    <section class="panel receipt-panel" aria-labelledby="receipt-heading">
+      <div class="panel-head">
+        <h2 id="receipt-heading">Permission Receipt</h2>
+        <div class="actions">
+          <button type="button" id="copy-md" class="btn-solid">Copy Markdown</button>
+          <button type="button" id="copy-sarif" class="btn-ghost">Copy SARIF</button>
+        </div>
+      </div>
+
+      <div class="grade-strip" aria-live="polite">
+        <div class="grade-badge" id="grade-badge">F</div>
+        <div>
+          <div class="risk-line">Risk Score: <strong id="risk-score">0</strong>/100</div>
+          <div class="risk-sub" id="finding-count">0 findings</div>
+        </div>
+      </div>
+
+      <dl class="cap-grid" id="cap-grid"></dl>
+      <span id="copy-status" class="status-note" aria-live="polite"></span>
+    </section>
+
+    <section class="panel full-span" aria-labelledby="decoded-heading" id="decoded-section" hidden>
+      <h2 id="decoded-heading">Statically decoded payloads</h2>
+      <div id="decoded-list" class="decoded-list"></div>
+    </section>
+
+    <section class="panel full-span" aria-labelledby="findings-heading">
+      <h2 id="findings-heading">Line-level findings</h2>
+      <ul id="findings-list" class="findings-list"></ul>
+    </section>
+
+    <section class="panel full-span" aria-labelledby="preview-heading">
+      <h2 id="preview-heading">Highlighted source</h2>
+      <pre class="code-view" role="region" aria-labelledby="preview-heading" tabindex="0"><code id="code-preview"></code></pre>
+    </section>
+  </main>
+
+  <footer class="shell footer">
+    <span>GNU AGPLv3 · Zero runtime dependencies · Zero network requests</span>
+    <span>CLI: <code>node ./bin/drypipe.ts inspect install.sh --format sarif</code></span>
+  </footer>
+
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+{
+  "name": "drypipe",
+  "version": "1.0.0",
+  "description": "Before-you-run static Permission Receipt for curl|bash, PowerShell irm|iex, package.json lifecycle scripts, and docker run flags.",
+  "type": "module",
+  "bin": {
+    "drypipe": "./bin/drypipe.ts"
+  },
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "smoke": "node ./bin/drypipe.ts --help"
+  },
+  "keywords": [
+    "security",
+    "static-analysis",
+    "curl-pipe-bash",
+    "powershell",
+    "supply-chain",
+    "sarif",
+    "zero-dependency",
+    "cli"
+  ],
+  "license": "AGPL-3.0-only"
+}
