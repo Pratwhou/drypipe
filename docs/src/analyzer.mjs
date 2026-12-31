@@ -361,6 +361,81 @@ function detectPackageJsonScripts(rawText) {
   }
 }
 
+// Extract the supported subset of GitHub Actions workflow YAML while preserving
+// original physical line numbers. Return null on unfamiliar syntax: callers
+// then scan the original document rather than silently skipping it.
+function extractWorkflowScript(text, fileName) {
+  if (!/(?:^|[\\/])\.github[\\/]workflows[\\/][^\\/]+\.ya?ml$/i.test(fileName)) return null;
+  const lines = text.split(/\r?\n/);
+  const script = lines.map(() => '');
+  const stack = [];
+  let stepsIndent = null;
+  let stepIndent = null;
+  let fieldIndent = null;
+  let foundSteps = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim() || line.trimStart().startsWith('#')) continue;
+    // Only block mappings/sequences with ordinary keys. Flow collections,
+    // aliases, quoted keys, and directives require a full YAML parser.
+    const match = /^( *)(- +)?([A-Za-z0-9_.$-]+):(?: +|$)(.*)$/.exec(line);
+    if (!match) return null;
+    const [, spaces, dash, key, rawValue] = match;
+    const value = rawValue.trimStart().startsWith('#') ? '' : rawValue;
+    const indent = spaces.length;
+    const position = indent + (dash?.length ?? 0);
+
+    if (stepsIndent !== null && (indent < stepsIndent ||
+        (indent === stepsIndent && !dash))) {
+      stepsIndent = stepIndent = fieldIndent = null;
+    }
+
+    if (stepsIndent === null) {
+      while (stack.length && stack.at(-1).indent >= indent) stack.pop();
+      if (!dash && key === 'steps' && stack.length === 2 &&
+          stack[0].key === 'jobs' && stack[0].indent === 0 && !value.trim()) {
+        stepsIndent = indent;
+        foundSteps = true;
+        continue;
+      }
+      if (!dash && !value.trim()) stack.push({ key, indent });
+    } else if (dash && (stepIndent === null || indent === stepIndent)) {
+      stepIndent = indent;
+      fieldIndent = position;
+    }
+
+    const isRun = stepsIndent !== null && stepIndent !== null &&
+      position === fieldIndent && key === 'run' && (!dash || indent === stepIndent);
+
+    // Skip literal scalar bodies, including YAML-looking content inside a script.
+    const block = /^([|>])([+-]?)(?: +#.*)?$/.exec(value.trim());
+    if (block) {
+      if (isRun && block[1] !== '|') return null;
+      let end = i + 1;
+      while (end < lines.length && (!lines[end].trim() ||
+          lines[end].match(/^ */)[0].length > position)) {
+        if (isRun) script[end] = lines[end];
+        end++;
+      }
+      i = end - 1;
+    } else if (isRun) {
+      if (!value.trim() || /^[&*!{[>'"|]/.test(value.trim())) return null;
+      // Multiline plain scalars are outside the supported subset.
+      if (i + 1 < lines.length && lines[i + 1].trim() &&
+          lines[i + 1].match(/^ */)[0].length > position) return null;
+      script[i] = value;
+    } else if (/^[&*!]/.test(value.trim()) ||
+        (/^[{[]/.test(value.trim()) && /(?:run|steps|jobs)\s*:/.test(value)) ||
+        (key === 'jobs' && value.trim()) ||
+        (key === 'steps' && stepsIndent === null)) {
+      return null;
+    }
+  }
+
+  return foundSteps ? script.join('\n') : null;
+}
+
 function scanLines(text, sourceLabel, findings, seenKeys) {
   const lines = text.split(/\r?\n/);
   lines.forEach((lineText, idx) => {
@@ -399,6 +474,7 @@ export function analyzeInput(rawInput, { fileName = 'stdin' } = {}) {
   const seenKeys = new Set();
   const decodedPayloads = [];
   const pkgInfo = detectPackageJsonScripts(text);
+  const workflow = extractWorkflowScript(text, fileName);
 
   if (pkgInfo) {
     if (pkgInfo.entries.length > 0) {
@@ -423,11 +499,12 @@ export function analyzeInput(rawInput, { fileName = 'stdin' } = {}) {
       }
     }
   } else {
-    scanLines(text, fileName, findings, seenKeys);
+    const script = workflow ?? text;
+    scanLines(script, fileName, findings, seenKeys);
 
     // Recursive static decoding up to depth 2
-    const queue = [{ content: text, depth: 0, parent: fileName }];
-    const visited = new Set([text]);
+    const queue = [{ content: script, depth: 0, parent: fileName }];
+    const visited = new Set([script]);
     while (queue.length > 0) {
       const current = queue.shift();
       if (current.depth >= 2) continue;
@@ -466,7 +543,7 @@ export function analyzeInput(rawInput, { fileName = 'stdin' } = {}) {
 
   return {
     fileName,
-    kind: pkgInfo ? 'package.json' : 'script',
+    kind: pkgInfo ? 'package.json' : workflow !== null ? 'github-workflow' : 'script',
     grade,
     riskScore,
     maxSeverity,

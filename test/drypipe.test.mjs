@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { describe, it } from 'node:test';
 import { analyzeInput } from '../docs/src/analyzer.mjs';
 import { formatMarkdown, formatReceiptText, formatSarif } from '../docs/src/formatter.mjs';
@@ -94,5 +96,82 @@ describe('drypipe analyzer', () => {
     assert.equal(exitCode, 1);
     const parsed = JSON.parse(out);
     assert.equal(parsed.version, '2.1.0');
+  });
+});
+
+describe('workflow YAML run scripts', () => {
+  const fileName = '.github/workflows/test.yml';
+
+  it('isolates step run commands and preserves original YAML line numbers', () => {
+    const yaml = [
+      'name: "sudo is a metadata example"',
+      'on: [push, pull_request]',
+      'jobs:',
+      '  checks:',
+      '    steps:',
+      '      - name: Example with ~/.aws',
+      '        run: |',
+      '          echo hello',
+      '          sudo echo checked',
+      '          echo done',
+      '      - run: cat ~/.ssh/id_ed25519',
+      '  more:',
+      '    steps:',
+      '    - run: |-',
+      '        chmod 777 test-file',
+      '',
+    ].join('\n');
+    const result = analyzeInput(yaml, { fileName });
+    assert.equal(result.kind, 'github-workflow');
+    assert.ok(result.findings.some((f) => f.ruleId === 'priv-sudo' && f.line === 9));
+    assert.ok(result.findings.some((f) => f.ruleId === 'sec-ssh-keys' && f.line === 11));
+    assert.ok(result.findings.some((f) => f.ruleId === 'priv-chmod-suid' && f.line === 15));
+    assert.ok(result.findings.every((f) => f.line >= 9 && f.source === fileName));
+  });
+
+  it('decodes payloads within a run block at the original source line', () => {
+    const payload = Buffer.from('cat ~/.ssh/id_ed25519').toString('base64');
+    const yaml = ['jobs:', '  check:', '    steps:', '      - run: |',
+      `          echo ${payload} | base64 -d`].join('\n');
+    const result = analyzeInput(yaml, { fileName });
+    assert.equal(result.decodedPayloads[0].line, 5);
+    assert.ok(result.findings.some((f) => f.ruleId === 'sec-ssh-keys'));
+  });
+
+  it('falls back to scanning raw YAML for unsupported run syntax', () => {
+    const yaml = 'jobs:\n  check:\n    steps:\n      - run: >\n          sudo echo checked';
+    const result = analyzeInput(yaml, { fileName });
+    assert.equal(result.kind, 'script');
+    assert.ok(result.findings.some((f) => f.ruleId === 'priv-sudo' && f.line === 5));
+  });
+
+  it('inspects workflow paths through the CLI and reports SARIF source lines', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'drypipe-workflow-'));
+    try {
+      const folder = path.join(root, '.github', 'workflows');
+      mkdirSync(folder, { recursive: true });
+      const file = path.join(folder, 'check.yml');
+      writeFileSync(file, 'jobs:\n  check:\n    steps:\n      - run: |\n          sudo echo checked\n');
+      let code = 0;
+      let output = '';
+      try {
+        output = execFileSync(process.execPath, [CLI_PATH, 'inspect', file, '--format', 'sarif', '--fail-on', 'medium'], { encoding: 'utf8' });
+      } catch (err) {
+        code = err.status;
+        output = String(err.stdout);
+      }
+      assert.equal(code, 1);
+      const details = JSON.parse(output).runs[0].results[0].locations[0].physicalLocation;
+      assert.equal(details.region.startLine, 5);
+      assert.equal(details.artifactLocation.uri, file);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps non-workflow YAML on the original raw scanning path', () => {
+    const result = analyzeInput('name: sudo example', { fileName: 'settings.yaml' });
+    assert.equal(result.kind, 'script');
+    assert.ok(result.findings.some((f) => f.ruleId === 'priv-sudo'));
   });
 });
